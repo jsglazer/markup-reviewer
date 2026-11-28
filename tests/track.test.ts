@@ -186,6 +186,42 @@ describe('computeMarks', () => {
 		expect(rebuildOriginal(cur, m)).toBe(orig);
 	});
 
+	it('pairs an edited line with its closest new line when a line is inserted above it', () => {
+		const a = `${FM}Intro line.\nThe study will broaden the scope of analysis to every state.\nEnd.\n`;
+		const b = `${FM}Intro line.\nThe study will first re-run Barber's exact analysis.\nNext, the study will broaden the scope of analysis to every state.\nEnd.\n`;
+		const m = computeMarks(a, b);
+		expect(adds(m).map((x) => b.slice(x.from, x.to))).toEqual([
+			"The study will first re-run Barber's exact analysis.\n",
+			'Next, the ',
+		]);
+		expect(dels(m).map((d) => d.text)).toEqual(['The ']);
+		const rows = editRows(b, m);
+		expect(rows.map((r) => r.kind)).toEqual(['add', 'replace']);
+		expect(rows[1]).toMatchObject({ old: 'The ', new: 'Next, the ' });
+		expect(rebuildOriginal(b, m)).toBe(a);
+	});
+
+	it('pairs an edited line with its closest old line when a line is deleted next to it', () => {
+		const a = `${FM}Drop this whole sentence now.\nThe study will broaden the scope.\n`;
+		const b = `${FM}Next, the study will broaden the scope.\n`;
+		const m = computeMarks(a, b);
+		expect(dels(m).map((d) => d.text)).toEqual(['Drop this whole sentence now.\nThe ']);
+		expect(adds(m).map((x) => b.slice(x.from, x.to))).toEqual(['Next, the ']);
+		expect(rebuildOriginal(b, m)).toBe(a);
+	});
+
+	it('keeps the word diff when a line is split in two', () => {
+		const a = `${FM}First clause here, and second clause there.\n`;
+		const b = `${FM}First clause here.\nAnd second clause there.\n`;
+		const m = computeMarks(a, b);
+		expect(rebuildOriginal(b, m)).toBe(a);
+		// Both halves stay unchanged text: only the joint between them is marked.
+		const added = adds(m)
+			.map((x) => b.slice(x.from, x.to))
+			.join('');
+		expect(added).not.toContain('second clause');
+	});
+
 	it('detects a moved paragraph', () => {
 		const a = `${FM}First paragraph is here and long.\n\nSecond paragraph text goes here.\n\nThird one ends it.\n`;
 		const b = `${FM}Second paragraph text goes here.\n\nFirst paragraph is here and long.\n\nThird one ends it.\n`;

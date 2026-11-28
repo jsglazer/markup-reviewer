@@ -113,6 +113,90 @@ function wordSegs(a: string, b: string, bounds: DiffBounds): Seg[] {
 	return out;
 }
 
+/**
+ * An old line must keep at least this share of its (non-space) characters in
+ * the new line it is paired with for the block to be diffed line by line.
+ */
+export const LINE_PAIR_MIN = 0.6;
+
+/** Blocks with more old × new line pairs than this skip line pairing (cost bound). */
+const LINE_PAIR_MAX_CELLS = 400;
+
+/** Non-whitespace characters of `old` kept unchanged in `neu`, as a share of `old`'s. */
+function retained(old: string, neu: string, bounds: DiffBounds): number {
+	const total = old.replace(/\s+/g, '').length;
+	if (total === 0) return 0;
+	const parts = diffWordsWithSpace(old, neu, {
+		timeout: bounds.timeout ?? WORD_DIFF_TIMEOUT_MS,
+		...(bounds.maxEditLength !== undefined ? { maxEditLength: bounds.maxEditLength } : {}),
+	});
+	if (!parts) return 0;
+	let kept = 0;
+	for (const p of parts) if (!p.added && !p.removed) kept += p.value.replace(/\s+/g, '').length;
+	return kept / total;
+}
+
+/**
+ * Diff a changed block of whole lines. When the line counts differ (lines were
+ * inserted or deleted inside a block that also has edits), each old line is
+ * paired with the new line it most resembles, in order; paired lines are
+ * word-diffed one to one and the unpaired lines show as whole-line additions or
+ * deletions. Without this, the word diff matches an old line's opening words to
+ * whichever new line has them first, e.g. "The study will broaden …" →
+ * "The study will first …\nNext, the study will broaden …" became one addition
+ * spanning both lines instead of a new line plus "The" → "Next, the".
+ *
+ * Falls back to the plain word diff when any old line has no good partner
+ * (e.g. one sentence split across two lines), when the counts match, or when
+ * the block is too big to pair cheaply.
+ */
+function blockSegs(a: string, b: string, bounds: DiffBounds): Seg[] {
+	const oldL = splitLines(a);
+	const newL = splitLines(b);
+	const n = oldL.length;
+	const m = newL.length;
+	if (n === m || n === 0 || m === 0 || n * m > LINE_PAIR_MAX_CELLS) return wordSegs(a, b, bounds);
+
+	// Monotone alignment maximising total retained share; every old line must pair.
+	const score: number[][] = oldL.map((o) => newL.map((nw) => retained(o, nw, bounds)));
+	const NEG = -Infinity;
+	// best[i][j]: best total pairing old[0..i) within new[0..j), all old lines paired.
+	const best: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(NEG));
+	for (let j = 0; j <= m; j++) best[0][j] = 0;
+	for (let i = 1; i <= n; i++) {
+		for (let j = i; j <= m; j++) {
+			const s = score[i - 1][j - 1];
+			const pair = s >= LINE_PAIR_MIN && best[i - 1][j - 1] > NEG ? best[i - 1][j - 1] + s : NEG;
+			best[i][j] = Math.max(best[i][j - 1], pair);
+		}
+	}
+	if (best[n][m] === NEG) return wordSegs(a, b, bounds);
+
+	// Trace back the pairs.
+	const partner = new Array<number>(n).fill(-1);
+	let j = m;
+	for (let i = n; i > 0; i--) {
+		while (best[i][j] === best[i][j - 1]) j--;
+		partner[i - 1] = j - 1;
+		j--;
+	}
+
+	const out: Seg[] = [];
+	const push = (s: Seg): void => {
+		const last = out[out.length - 1];
+		if (last && last.kind === s.kind && s.kind !== 'eq') last.text += s.text;
+		else out.push(s);
+	};
+	let nj = 0;
+	for (let i = 0; i < n; i++) {
+		for (; nj < partner[i]; nj++) push({ kind: 'add', text: newL[nj] });
+		for (const s of wordSegs(oldL[i], newL[nj], bounds)) push(s);
+		nj++;
+	}
+	for (; nj < m; nj++) push({ kind: 'add', text: newL[nj] });
+	return out;
+}
+
 function norm(s: string): string {
 	return s.replace(/\s+/g, ' ').trim();
 }
@@ -195,7 +279,7 @@ function segments(
 		let diffed = false;
 		const flushRun = (): void => {
 			if (!run) return;
-			if (!diffed && removed) out.push(...wordSegs(removed, run, bounds));
+			if (!diffed && removed) out.push(...blockSegs(removed, run, bounds));
 			else out.push({ kind: 'add', text: run });
 			if (removed) diffed = true;
 			run = '';
