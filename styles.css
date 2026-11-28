@@ -277,6 +277,90 @@ body {
 
 .markup-reviewer {
 	padding: var(--size-4-2) var(--size-4-3);
+	/* A column filling the pane, so the Review markup button can sit at the bottom. */
+	display: flex;
+	flex-direction: column;
+}
+
+.markup-reviewer > * {
+	flex-shrink: 0;
+}
+
+/* No review open: push the Review markup button to the bottom of the panel. */
+.markup-reviewer-body.is-empty {
+	margin-top: auto;
+}
+
+.markup-reviewer-body.is-empty .markup-reviewer-empty {
+	padding: var(--size-4-4) var(--size-4-2) var(--size-4-2);
+}
+
+/* ── List of tracked edits ───────────────────────────────────── */
+
+.markup-reviewer-edits {
+	padding-bottom: var(--size-4-2);
+	margin-bottom: var(--size-4-2);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.markup-reviewer-edits-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--size-4-2);
+	margin-bottom: var(--size-4-1);
+}
+
+.markup-reviewer-edits-title {
+	font-weight: var(--font-semibold);
+	font-size: var(--font-ui-small);
+}
+
+.markup-reviewer-edits-stats,
+.markup-reviewer-edits-none {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+/* During a review the cards matter most: the edit list scrolls in a short box. */
+.markup-reviewer.has-session .markup-reviewer-edits-list {
+	max-height: 30vh;
+	overflow-y: auto;
+}
+
+.markup-reviewer-edit-row {
+	display: flex;
+	gap: var(--size-4-2);
+	align-items: baseline;
+	padding: 2px var(--size-4-1);
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.markup-reviewer-edit-row:hover,
+.markup-reviewer-edit-row:focus-visible {
+	background-color: var(--background-modifier-hover);
+}
+
+.markup-reviewer-edit-line {
+	flex-shrink: 0;
+	min-width: 3.5em;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+}
+
+.markup-reviewer-edit-text {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+/* One line per row, even though deletions wrap in the editor. */
+.markup-reviewer-edit-text .markup-reviewer-track-del {
+	white-space: nowrap;
 }
 
 .markup-reviewer-head {

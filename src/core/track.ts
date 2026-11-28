@@ -45,6 +45,20 @@ export type TrackMark = AddMark | DelMark | CopySourceMark;
 /** Moves/copies of at least this many characters are detected without a paste hint. */
 export const MOVE_MIN = 20;
 
+/**
+ * Time budget (ms) for the word diff of one changed block. Recomputing marks
+ * runs on the main thread after each pause in typing, so a huge rewritten block
+ * must not stall the editor: past this budget the block is shown as one
+ * whole-block replacement instead.
+ */
+export const WORD_DIFF_TIMEOUT_MS = 40;
+
+/** Bounds for the word diff (tests use `maxEditLength` for a deterministic trip). */
+export interface DiffBounds {
+	timeout?: number;
+	maxEditLength?: number;
+}
+
 interface Seg {
 	kind: 'eq' | 'add' | 'del';
 	text: string;
@@ -55,8 +69,18 @@ interface Seg {
  * changes are folded into the change, so "the big red dog" → "a small blue dog"
  * reads as one replacement rather than three.
  */
-function wordSegs(a: string, b: string): Seg[] {
-	const raw: Seg[] = diffWordsWithSpace(a, b).map((p) => ({
+function wordSegs(a: string, b: string, bounds: DiffBounds): Seg[] {
+	const parts = diffWordsWithSpace(a, b, {
+		timeout: bounds.timeout ?? WORD_DIFF_TIMEOUT_MS,
+		...(bounds.maxEditLength !== undefined ? { maxEditLength: bounds.maxEditLength } : {}),
+	});
+	// Over budget: degrade to one deletion of the old block and one addition of the new.
+	if (!parts)
+		return [
+			{ kind: 'del', text: a },
+			{ kind: 'add', text: b },
+		];
+	const raw: Seg[] = parts.map((p) => ({
 		kind: p.added ? 'add' : p.removed ? 'del' : 'eq',
 		text: p.value,
 	}));
@@ -105,7 +129,12 @@ function splitLines(text: string): string[] {
  * unrelated edit still shows as a move rather than being folded into that
  * edit's word diff.
  */
-function segments(a: string, b: string, isMoveKey: (key: string) => boolean): Seg[] {
+function segments(
+	a: string,
+	b: string,
+	isMoveKey: (key: string) => boolean,
+	bounds: DiffBounds,
+): Seg[] {
 	const parts = diffLines(a, b);
 
 	// Count the whole lines removed and added anywhere, to pair up moved lines.
@@ -166,7 +195,7 @@ function segments(a: string, b: string, isMoveKey: (key: string) => boolean): Se
 		let diffed = false;
 		const flushRun = (): void => {
 			if (!run) return;
-			if (!diffed && removed) out.push(...wordSegs(removed, run));
+			if (!diffed && removed) out.push(...wordSegs(removed, run, bounds));
 			else out.push({ kind: 'add', text: run });
 			if (removed) diffed = true;
 			run = '';
@@ -194,6 +223,7 @@ export function computeMarks(
 	original: string,
 	current: string,
 	pasted: string[] = [],
+	bounds: DiffBounds = {},
 ): TrackMark[] {
 	const ob = bodyStart(original);
 	const cb = bodyStart(current);
@@ -207,7 +237,7 @@ export function computeMarks(
 	const adds: AddMark[] = [];
 	const dels: DelMark[] = [];
 	let pos = cb;
-	for (const s of segments(a, b, isMoveKey)) {
+	for (const s of segments(a, b, isMoveKey, bounds)) {
 		if (s.kind === 'eq') pos += s.text.length;
 		else if (s.kind === 'del') dels.push({ type: 'del', at: pos, text: s.text, moved: false });
 		else {
@@ -336,4 +366,62 @@ export function criticExcerpts(current: string, marks: TrackMark[], context = 60
 		out.push({ line: current.slice(0, from).split('\n').length, text });
 	}
 	return out;
+}
+
+/** One row of the panel's list of tracked edits. */
+export interface EditRow {
+	kind: 'replace' | 'add' | 'del' | 'move';
+	/** Deleted text (replace/del), or '' . */
+	old: string;
+	/** Added text (replace/add/move), or ''. */
+	new: string;
+	/** Offset in the current document to jump to. */
+	at: number;
+}
+
+/**
+ * The tracked edits as list rows, in document order. A deletion immediately
+ * followed by an addition at the same spot is one replacement; a move or paste
+ * is one row at its destination (its source deletion and copy-source marker
+ * are not listed separately).
+ */
+export function editRows(current: string, marks: TrackMark[]): EditRow[] {
+	const rows: EditRow[] = [];
+	for (let i = 0; i < marks.length; i++) {
+		const m = marks[i];
+		if (m.type === 'copy-src') continue;
+		if (m.type === 'del') {
+			if (m.moved) continue;
+			const next = marks[i + 1];
+			if (next && next.type === 'add' && !next.moved && next.from === m.at) {
+				rows.push({
+					kind: 'replace',
+					old: m.text,
+					new: current.slice(next.from, next.to),
+					at: m.at,
+				});
+				i++;
+			} else rows.push({ kind: 'del', old: m.text, new: '', at: m.at });
+			continue;
+		}
+		rows.push({
+			kind: m.moved ? 'move' : 'add',
+			old: '',
+			new: current.slice(m.from, m.to),
+			at: m.from,
+		});
+	}
+	return rows;
+}
+
+/**
+ * A short one-line view of `text` for the edit list: whitespace runs shown as
+ * one space, trimmed, cut to `max` characters with a trailing "…". Text that is
+ * only whitespace shows as ¶ (line breaks) or · (spaces).
+ */
+export function snippet(text: string, max: number): string {
+	const flat = text.replace(/\s+/g, ' ').trim();
+	if (!flat) return /\n/.test(text) ? '¶' : '·';
+	const chars = Array.from(flat);
+	return chars.length <= max ? flat : `${chars.slice(0, max).join('').trimEnd()}…`;
 }

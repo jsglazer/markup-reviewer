@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { locate, lineEndOffset } from '../src/core/anchor';
+import { locate, lineEndOffset, lineOf } from '../src/core/anchor';
 import { commonEnds, minimalChange, tidyDelete } from '../src/core/diff';
 import { UndoStack, revertRange, type WriteRecord } from '../src/core/history';
 import { anchorFromSelection, planChange } from '../src/core/apply';
@@ -71,6 +71,32 @@ describe('locate', () => {
 
 	it('lineEndOffset clamps past the end', () => {
 		expect(lineEndOffset('a\nb', 9)).toBe(3);
+	});
+
+	it('lineOf and lineEndOffset agree with a plain newline count', () => {
+		const naiveLine = (d: string, o: number): number => d.slice(0, o).split('\n').length;
+		const naiveEnd = (d: string, l: number): number => {
+			const lines = d.split('\n');
+			if (l < 1 || l >= lines.length) return d.length;
+			return lines.slice(0, l).join('\n').length;
+		};
+		for (const d of ['', 'x', '\n', 'a\nb', 'a\n\nbc\n', '\n\nlast']) {
+			for (let o = -1; o <= d.length + 1; o++)
+				expect(lineOf(d, o)).toBe(naiveLine(d, Math.max(0, o)));
+			for (let l = 0; l <= 6; l++) expect(lineEndOffset(d, l)).toBe(naiveEnd(d, l));
+		}
+	});
+
+	it('ranks many candidates in a long note without rescanning it per candidate', () => {
+		const long = Array.from({ length: 20000 }, (_, i) => `Line ${i} has the word in it.`).join(
+			'\n',
+		);
+		const t0 = Date.now();
+		for (let k = 0; k < 20; k++) {
+			const r = locate(long, edit({ original: 'the', line: 19990 }));
+			expect(long.slice(0, r!.from).split('\n').length).toBe(19990);
+		}
+		expect(Date.now() - t0).toBeLessThan(2000);
 	});
 });
 

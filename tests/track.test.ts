@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { bodyStart, getField, setField } from '../src/core/frontmatter';
 import {
 	contentsUrl,
+	isSafeRepoPath,
 	isSidecar,
 	parseRepo,
 	pushedStamp,
@@ -11,6 +12,8 @@ import {
 } from '../src/core/repo';
 import {
 	computeMarks,
+	editRows,
+	snippet,
 	criticExcerpts,
 	describeStats,
 	markStats,
@@ -79,6 +82,22 @@ describe('repo paths', () => {
 		expect(() => contentsUrl('bad', 'x')).toThrow();
 	});
 
+	it('rejects ".", ".." and empty segments so a git: path cannot escape the repo', () => {
+		expect(repoFilePath('../../../other/repo/contents/x.md', 'n.md')).toBeNull();
+		expect(repoFilePath('A/../B', 'n.md')).toBeNull();
+		expect(repoFilePath('A/./B/', 'n.md')).toBeNull();
+		expect(repoFilePath('..', 'n.md')).toBeNull();
+		expect(repoFilePath('A\\..\\B', 'n.md')).toBeNull();
+		// Names that merely contain dots are fine.
+		expect(repoFilePath('v1.2/..notes', 'n.md')).toBe('v1.2/..notes/n.md');
+		expect(isSafeRepoPath('A/B/n.md')).toBe(true);
+		expect(isSafeRepoPath('')).toBe(false);
+		expect(isSafeRepoPath('A//n.md')).toBe(false);
+		expect(() => contentsUrl('o/r', '../../../../user/repos')).toThrow(/not a valid repo path/);
+		expect(() => contentsUrl('o/r', 'A//n.md')).toThrow(/not a valid repo path/);
+		expect(() => contentsUrl('o/r', '')).toThrow(/not a valid repo path/);
+	});
+
 	it('stamps and names the original', () => {
 		expect(pushedStamp(new Date(2026, 10, 5, 9, 7, 3))).toBe('20261105-090703');
 		expect(sidecarPath('F/Final.md', '.original.md')).toBe('F/Final.original.md');
@@ -121,6 +140,26 @@ describe('computeMarks', () => {
 		expect(computeMarks(orig, orig)).toEqual([]);
 		const stamped = setField(orig, 'pushed', '20261115-120000');
 		expect(computeMarks(orig, stamped)).toEqual([]);
+	});
+
+	it('degrades to a whole-block replacement when the word diff is over budget', () => {
+		const cur = orig.replace('very sunny', 'quite sunny');
+		// maxEditLength 0 trips on any change, deterministically (the timeout behaves the same way).
+		const m = computeMarks(orig, cur, [], { maxEditLength: 0 });
+		expect(dels(m).map((d) => d.text)).toEqual(['It was a very sunny day.\n']);
+		expect(adds(m).map((a) => cur.slice(a.from, a.to))).toEqual(['It was a quite sunny day.\n']);
+		expect(rebuildOriginal(cur, m)).toBe(orig);
+	});
+
+	it('finishes a large rewritten block quickly', () => {
+		const words = (seed: number): string =>
+			Array.from({ length: 20000 }, (_, i) => `w${(i * seed) % 997}`).join(' ');
+		const a = `${FM}${words(7)}\n`;
+		const b = `${FM}${words(13)}\n`;
+		const t0 = Date.now();
+		const m = computeMarks(a, b);
+		expect(Date.now() - t0).toBeLessThan(2000);
+		expect(rebuildOriginal(b, m)).toBe(a);
 	});
 
 	it('narrows a word replacement', () => {
@@ -244,5 +283,43 @@ describe('submitTagName', () => {
 			['élève', '\t'],
 		])
 			expect(submitTagName(n, s)).not.toMatch(bad);
+	});
+});
+
+describe('editRows / snippet', () => {
+	const orig = `${FM}The cat sat on the mat.\nIt was a very sunny day.\n`;
+
+	it('pairs a deletion and addition at one spot into a replacement', () => {
+		const cur = orig.replace('very sunny', 'quite sunny');
+		const rows = editRows(cur, computeMarks(orig, cur));
+		expect(rows).toEqual([
+			{ kind: 'replace', old: 'very', new: 'quite', at: cur.indexOf('quite') },
+		]);
+	});
+
+	it('lists pure additions and deletions in document order', () => {
+		const cur = orig.replace('The cat', 'The black cat').replace(' on the mat', '');
+		const rows = editRows(cur, computeMarks(orig, cur));
+		expect(rows.map((r) => r.kind)).toEqual(['add', 'del']);
+		expect(rows[0].new.trim()).toBe('black');
+		expect(rows[1].old.trim()).toBe('on the mat');
+		expect(rows[0].at).toBeLessThan(rows[1].at);
+	});
+
+	it('shows a move once, at its destination', () => {
+		const a = `${FM}First paragraph is here.\n\nThis sentence is long enough to move.\n\nLast one.\n`;
+		const b = `${FM}This sentence is long enough to move.\n\nFirst paragraph is here.\n\nLast one.\n`;
+		const rows = editRows(b, computeMarks(a, b));
+		expect(rows.filter((r) => r.kind === 'move')).toHaveLength(1);
+		expect(rows.some((r) => r.kind === 'del' && /long enough/.test(r.old))).toBe(false);
+	});
+
+	it('cuts snippets to the limit and flattens whitespace', () => {
+		expect(snippet('short', 15)).toBe('short');
+		expect(snippet('exactly fifteen', 15)).toBe('exactly fifteen');
+		expect(snippet('this is a much longer passage', 15)).toBe('this is a much…');
+		expect(snippet('  two\n\nlines  ', 15)).toBe('two lines');
+		expect(snippet('\n\n', 15)).toBe('¶');
+		expect(snippet('   ', 15)).toBe('·');
 	});
 });

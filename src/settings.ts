@@ -211,7 +211,6 @@ export class MarkupReviewerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('GitHub token')
 			.setDesc(
-				// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Contents" is GitHub's permission name
 				"A fine-grained personal access token with Contents read and write access to the repository below, kept in Obsidian's keychain.",
 			)
 			.addComponent((el) =>
@@ -224,12 +223,10 @@ export class MarkupReviewerSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Repository')
 			.setDesc(
-				// eslint-disable-next-line obsidianmd/ui/sentence-case -- "git:" is the literal frontmatter field
 				"Where tracked notes are pushed, as owner/name. The note's git: field is the folder inside it.",
 			)
 			.addText((t) =>
 				t
-					// eslint-disable-next-line obsidianmd/ui/sentence-case -- literal format, not prose
 					.setPlaceholder('owner/name')
 					.setValue(s.githubRepo)
 					.onChange(async (value) => {
@@ -240,7 +237,6 @@ export class MarkupReviewerSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl).setName('Branch').addText((t) =>
 			t
-				// eslint-disable-next-line obsidianmd/ui/sentence-case -- literal branch name
 				.setPlaceholder('main')
 				.setValue(s.githubBranch)
 				.onChange(async (value) => {

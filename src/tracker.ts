@@ -11,7 +11,14 @@ import { draftCommitMessage } from './claude';
 import { setPasteHook, setReadOnly, showTrack, viewOf, type TrackMode } from './cm-diff';
 import { getField, setField } from './core/frontmatter';
 import { isSidecar, pushedStamp, repoFilePath, sidecarPath, submitTagName } from './core/repo';
-import { computeMarks, criticExcerpts, describeStats, markStats, type Excerpt } from './core/track';
+import {
+	computeMarks,
+	criticExcerpts,
+	describeStats,
+	markStats,
+	type Excerpt,
+	type TrackMark,
+} from './core/track';
 import { createTag, getFile, putFile, type GitHubConfig } from './github';
 import { confirm, editCommitMessage, proceedOrAbort, promptText } from './modals';
 import type MarkupReviewerPlugin from './main';
@@ -51,6 +58,8 @@ export class EditTracker {
 	private actions = new WeakMap<MarkdownView, HTMLElement[]>();
 	/** Views whose editor currently shows track marks, to clear them when tracking stops. */
 	private marked = new WeakSet<EditorView>();
+	/** The marks last drawn for the tracked note, for the panel's edit list. */
+	private latest: { path: string; text: string; marks: TrackMark[] } | null = null;
 
 	constructor(private readonly plugin: MarkupReviewerPlugin) {}
 
@@ -79,14 +88,12 @@ export class EditTracker {
 		// carry CodeMirror's paste label, so take the text from Obsidian's own
 		// events too. They fire for every paste or drop, whatever the display mode.
 		p.registerEvent(
-			// eslint-disable-next-line obsidianmd/editor-drop-paste -- only observes the text; the paste must go ahead unchanged
 			this.app.workspace.on('editor-paste', (evt, _editor, info) => {
 				const text = evt.clipboardData?.getData('text/plain');
 				if (text) this.recordPastes(info.file?.path, [text]);
 			}),
 		);
 		p.registerEvent(
-			// eslint-disable-next-line obsidianmd/editor-drop-paste -- only observes the text; the paste must go ahead unchanged
 			this.app.workspace.on('editor-drop', (evt, _editor, info) => {
 				const text = evt.dataTransfer?.getData('text/plain');
 				if (text) this.recordPastes(info.file?.path, [text]);
@@ -243,7 +250,8 @@ export class EditTracker {
 		if (!v) return;
 		const path = mv.file?.path;
 		const st = path ? this.settings.tracking[path] : undefined;
-		if (!st || st.paused || original === null) {
+		if (!path || !st || st.paused || original === null) {
+			if (path && this.latest?.path === path) this.setLatest(null);
 			if (this.marked.has(v)) {
 				showTrack(v, null);
 				setReadOnly(v, false);
@@ -252,11 +260,29 @@ export class EditTracker {
 			this.syncActions(mv, false);
 			return;
 		}
-		const marks = computeMarks(original, mv.editor.getValue(), st.pastes);
+		const text = mv.editor.getValue();
+		const marks = computeMarks(original, text, st.pastes);
+		this.setLatest({ path, text, marks });
 		showTrack(v, { marks, mode: this.mode });
 		setReadOnly(v, this.mode === 'original');
 		this.marked.add(v);
 		this.syncActions(mv, true);
+	}
+
+	/**
+	 * The tracked note's current text and marks, as last drawn, or null when no
+	 * note is actively tracked (or it isn't open, so nothing has been drawn).
+	 */
+	latestMarks(): { path: string; text: string; marks: TrackMark[] } | null {
+		const l = this.latest;
+		return l && this.isActive(l.path) ? l : null;
+	}
+
+	private setLatest(next: { path: string; text: string; marks: TrackMark[] } | null): void {
+		if (this.latest === null && next === null) return;
+		this.latest = next;
+		// The panel skips the redraw when the rows haven't changed.
+		this.plugin.refreshEditList();
 	}
 
 	refreshAll(): void {
@@ -409,7 +435,6 @@ export class EditTracker {
 		const token = id ? this.app.secretStorage.getSecret(id) : null;
 		if (!token) {
 			new Notice(
-				// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Markup Reviewer" is the plugin's name
 				'Markup Reviewer: no GitHub token found. Set the GitHub token secret in the plugin settings.',
 			);
 			return null;
@@ -447,7 +472,6 @@ export class EditTracker {
 	/** Start tracking: make sure GitHub has the original, then cache it next to the note. */
 	async start(file: TFile): Promise<void> {
 		if (isSidecar(file.path, this.settings.originalSuffix)) {
-			// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Markup Reviewer" is the plugin's name
 			new Notice('Markup Reviewer: this is the copy of an original. Open the note itself.');
 			return;
 		}
@@ -482,7 +506,13 @@ export class EditTracker {
 				await this.writeField(file, 'git', v);
 			}
 			const repoPath = repoFilePath(git, file.name);
-			if (!repoPath) return;
+			if (!repoPath) {
+				new Notice(
+					`Markup Reviewer: the git: path "${git}" in ${file.name} has a "." or ".." segment. Use a plain folder path inside ${cfg.repo}.`,
+					10000,
+				);
+				return;
+			}
 
 			this.info(`Markup Reviewer: checking GitHub for ${repoPath}…`);
 			let remote;
@@ -629,7 +659,6 @@ export class EditTracker {
 	 */
 	async submit(file: TFile): Promise<void> {
 		if (isSidecar(file.path, this.settings.originalSuffix)) {
-			// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Markup Reviewer" is the plugin's name
 			new Notice('Markup Reviewer: this is the copy of an original. Open the note itself.');
 			return;
 		}
@@ -650,7 +679,9 @@ export class EditTracker {
 			repoPath = git ? repoFilePath(git, file.name) : null;
 			if (!repoPath) {
 				new Notice(
-					`Markup Reviewer: ${file.name} has no git: path, so there's nowhere to submit it. Fill in git: (or Start tracking it) first.`,
+					git
+						? `Markup Reviewer: the git: path "${git}" in ${file.name} has a "." or ".." segment. Use a plain folder path in the repo.`
+						: `Markup Reviewer: ${file.name} has no git: path, so there's nowhere to submit it. Fill in git: (or Start tracking it) first.`,
 					10000,
 				);
 				return;

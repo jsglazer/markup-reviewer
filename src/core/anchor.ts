@@ -23,22 +23,43 @@ function looseSource(s: string): string {
 	return s.trim().split(/\s+/).filter(Boolean).map(escapeRe).join('\\s+');
 }
 
-function lineOf(doc: string, offset: number): number {
-	let n = 1;
-	for (let i = 0; i < offset && i < doc.length; i++) if (doc.charCodeAt(i) === 10) n++;
-	return n;
+/**
+ * Offsets where each line starts, for the last document seen. The panel
+ * re-locates every card against the same text on each render, and `best()`
+ * asks for the line of every candidate, so the scan is done once per document
+ * and each lookup is a binary search.
+ */
+let cachedDoc: string | null = null;
+let cachedStarts: number[] = [0];
+
+function lineStarts(doc: string): number[] {
+	if (doc !== cachedDoc) {
+		const starts = [0];
+		for (let i = doc.indexOf('\n'); i >= 0; i = doc.indexOf('\n', i + 1)) starts.push(i + 1);
+		cachedDoc = doc;
+		cachedStarts = starts;
+	}
+	return cachedStarts;
+}
+
+/** 1-based line containing `offset` (the count of line starts at or before it). */
+export function lineOf(doc: string, offset: number): number {
+	const starts = lineStarts(doc);
+	const o = Math.min(Math.max(offset, 0), doc.length);
+	let lo = 0;
+	let hi = starts.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (starts[mid] <= o) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo + 1;
 }
 
 /** Offset of the end of 1-based line `line` (clamped to the document). */
 export function lineEndOffset(doc: string, line: number): number {
-	let n = 1;
-	for (let i = 0; i < doc.length; i++) {
-		if (doc.charCodeAt(i) === 10) {
-			if (n === line) return i;
-			n++;
-		}
-	}
-	return doc.length;
+	const starts = lineStarts(doc);
+	return line >= 1 && line < starts.length ? starts[line] - 1 : doc.length;
 }
 
 interface Candidate {

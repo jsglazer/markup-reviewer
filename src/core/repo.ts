@@ -4,9 +4,21 @@
  */
 
 /**
+ * True when every `/`-separated segment of a repo path is a real name: no
+ * empty, `.` or `..` segment. URL parsing resolves dot-segments, so a `..` in
+ * the path would otherwise send the request to a different api.github.com
+ * endpoint (another repo, or `/user/...`) with the user's token.
+ */
+export function isSafeRepoPath(path: string): boolean {
+	return path !== '' && path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
+}
+
+/**
  * The repo path for a note: the frontmatter `git:` value is a folder (e.g.
  * `Classes/2026-B/RD - POGO 801/Assign/Final/`) that the note's file name is
- * appended to, or a full path when it already ends in `.md`. Null when blank.
+ * appended to, or a full path when it already ends in `.md`. Doubled slashes
+ * are collapsed. Null when blank, or when a segment is `.` or `..` (see
+ * {@link isSafeRepoPath}).
  */
 export function repoFilePath(gitField: string, fileName: string): string | null {
 	let p = gitField
@@ -15,8 +27,8 @@ export function repoFilePath(gitField: string, fileName: string): string | null 
 		.replace(/\\/g, '/');
 	p = p.replace(/\/{2,}/g, '/').replace(/^\/+|\/+$/g, '');
 	if (!p && !fileName) return null;
-	if (/\.md$/i.test(p)) return p;
-	return p ? `${p}/${fileName}` : fileName;
+	const full = /\.md$/i.test(p) ? p : p ? `${p}/${fileName}` : fileName;
+	return isSafeRepoPath(full) ? full : null;
 }
 
 /** `owner/name`, tolerating a full github.com URL. Null when malformed. */
@@ -29,6 +41,8 @@ export function parseRepo(s: string): { owner: string; name: string } | null {
 export function contentsUrl(repo: string, path: string, ref?: string): string {
 	const r = parseRepo(repo);
 	if (!r) throw new Error(`"${repo}" is not a GitHub repository (expected owner/name).`);
+	if (!isSafeRepoPath(path))
+		throw new Error(`"${path}" is not a valid repo path (empty, "." or ".." segment).`);
 	const enc = path.split('/').map(encodeURIComponent).join('/');
 	const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
 	return `https://api.github.com/repos/${r.owner}/${r.name}/contents/${enc}${q}`;

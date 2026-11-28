@@ -218,6 +218,11 @@ export default class MarkupReviewerPlugin extends Plugin {
 		this.view()?.renderTrackBar();
 	}
 
+	/** Redraw the panel's list of tracked edits (the tracked note's marks changed). */
+	refreshEditList(): void {
+		this.view()?.renderEdits();
+	}
+
 	/** Briefly flash the panel's button row green to confirm a push. */
 	flashPushed(): void {
 		this.view()?.flashPushed();

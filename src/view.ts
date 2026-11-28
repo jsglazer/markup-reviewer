@@ -12,7 +12,9 @@ import {
 	type Editor,
 	type WorkspaceLeaf,
 } from 'obsidian';
+import { lineOf } from './core/anchor';
 import { anchorFromSelection, planChange } from './core/apply';
+import { describeStats, editRows, markStats, snippet, type EditRow } from './core/track';
 import { revertRange, type WriteRecord } from './core/history';
 import type { ReviewEdit, ReviewSession } from './core/types';
 import { addTrailMark, clearDiffMarks, removeTrailMark, showPreview } from './cm-diff';
@@ -24,6 +26,11 @@ export const VIEW_TYPE = 'markup-reviewer-panel';
 
 /** How long the button row flashes green after a push. */
 const PUSHED_FLASH_MS = 2500;
+
+/** Characters of each side of an edit shown in the edit list (a one-sided edit gets both halves). */
+const SNIPPET_HALF = 15;
+/** Rows drawn in the edit list; the rest are summarised in one line. */
+const MAX_EDIT_ROWS = 300;
 
 const KIND_LABEL: Record<ReviewEdit['kind'], string> = {
 	replace: 'Replace',
@@ -50,7 +57,11 @@ export class MarkupReviewView extends ItemView {
 	private readonly refreshSoon = debounce(() => this.refresh(), 300, true);
 	/** The tracking buttons at the top; re-rendered on their own so typing in a card isn't interrupted. */
 	private barEl: HTMLElement | null = null;
-	/** Everything below the tracking buttons: the review itself. */
+	/** The list of tracked edits, below the tracking buttons. */
+	private editsEl: HTMLElement | null = null;
+	/** What the edit list last drew, so an unchanged list isn't rebuilt every refresh. */
+	private editsKey: string | null = null;
+	/** Everything below the edit list: the review itself, or the Review markup button. */
 	private bodyEl: HTMLElement | null = null;
 	/** True while a Start/Stop/Pause from the bar is running, so redraws keep its buttons disabled. */
 	private trackRunning = false;
@@ -213,7 +224,6 @@ export class MarkupReviewView extends ItemView {
 		const plan = planChange(doc, edit, edit.draft);
 		if (!plan) {
 			new Notice(
-				// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Use selection" is the literal button label
 				"Couldn't find this edit's text in the note. Select the text (or put the cursor where it goes) in the note, then click Use selection.",
 			);
 			return;
@@ -316,7 +326,6 @@ export class MarkupReviewView extends ItemView {
 	private useSelection(edit: ReviewEdit): void {
 		const mv = this.findMarkdownView();
 		if (!mv) {
-			// eslint-disable-next-line obsidianmd/ui/sentence-case -- "Use selection" is the literal button label
 			new Notice('Open the note, select the text this edit applies to, then click Use selection.');
 			return;
 		}
@@ -366,6 +375,8 @@ export class MarkupReviewView extends ItemView {
 			this.contentEl.empty();
 			this.contentEl.addClass('markup-reviewer');
 			this.barEl = this.contentEl.createDiv('markup-reviewer-track');
+			this.editsEl = this.contentEl.createDiv('markup-reviewer-edits');
+			this.editsKey = null;
 			this.bodyEl = this.contentEl.createDiv('markup-reviewer-body');
 			this.renderTrackBar();
 		}
@@ -478,12 +489,113 @@ export class MarkupReviewView extends ItemView {
 		mode('Orig', 'Show the original (read-only)', 'original');
 		mode('Mark', 'Show the markup', 'markup');
 		mode('Final', 'Show the final text', 'final');
+		this.renderEdits();
+	}
+
+	/**
+	 * The tracked note's edits, one row each in document order: the first 15
+	 * characters of the deleted text (red, struck through) and of the added text
+	 * (green), as in the editor; moves in purple. Click a row to jump to it.
+	 */
+	renderEdits(): void {
+		const el = this.editsEl;
+		if (!el) return;
+		const latest = this.plugin.tracker.latestMarks();
+		const rows = latest ? editRows(latest.text, latest.marks) : [];
+		const key = latest
+			? `${latest.path}\u0000${rows.map((r) => `${r.kind}\u0001${r.at}\u0001${r.old}\u0001${r.new}`).join('\u0002')}`
+			: '';
+		if (key === this.editsKey) return;
+		this.editsKey = key;
+		el.empty();
+		el.toggle(!!latest);
+		if (!latest) return;
+
+		const head = el.createDiv('markup-reviewer-edits-head');
+		head.createSpan({ cls: 'markup-reviewer-edits-title', text: `Edits (${rows.length})` });
+		if (rows.length === 0) {
+			el.createDiv({ cls: 'markup-reviewer-edits-none', text: 'No edits yet.' });
+			return;
+		}
+		head.createSpan({
+			cls: 'markup-reviewer-edits-stats',
+			text: describeStats(markStats(latest.text, latest.marks)),
+		});
+		const list = el.createDiv('markup-reviewer-edits-list');
+		for (const row of rows.slice(0, MAX_EDIT_ROWS)) this.renderEditRow(list, latest, row);
+		if (rows.length > MAX_EDIT_ROWS)
+			list.createDiv({
+				cls: 'markup-reviewer-edits-none',
+				text: `…and ${rows.length - MAX_EDIT_ROWS} more`,
+			});
+	}
+
+	private renderEditRow(
+		list: HTMLElement,
+		latest: { path: string; text: string },
+		row: EditRow,
+	): void {
+		const item = list.createDiv({
+			cls: 'markup-reviewer-edit-row',
+			attr: { role: 'button', tabindex: '0' },
+		});
+		item.createSpan({ cls: 'markup-reviewer-edit-line', text: `L${lineOf(latest.text, row.at)}` });
+		const text = item.createSpan('markup-reviewer-edit-text');
+		const both = row.kind === 'replace';
+		const n = both ? SNIPPET_HALF : 2 * SNIPPET_HALF;
+		if (row.old) text.createSpan({ cls: 'markup-reviewer-track-del', text: snippet(row.old, n) });
+		if (both) text.appendText(' ');
+		if (row.new)
+			text.createSpan({
+				cls: row.kind === 'move' ? 'markup-reviewer-track-move' : 'markup-reviewer-track-add',
+				text: snippet(row.new, n),
+			});
+		const full =
+			row.kind === 'replace'
+				? `Replace "${row.old}" with "${row.new}"`
+				: row.kind === 'del'
+					? `Delete "${row.old}"`
+					: row.kind === 'move'
+						? `Moved or pasted "${row.new}"`
+						: `Add "${row.new}"`;
+		item.setAttribute('aria-label', full.length > 300 ? `${full.slice(0, 300)}…` : full);
+		const go = (): void => void this.jumpTo(latest.path, row.at);
+		item.onclick = go;
+		item.addEventListener('keydown', (ev) => {
+			if (ev.key === 'Enter' || ev.key === ' ') {
+				ev.preventDefault();
+				go();
+			}
+		});
+	}
+
+	/** Open `path` (or switch to it) and put the cursor at `offset`. */
+	private async jumpTo(path: string, offset: number): Promise<void> {
+		let leaf = this.app.workspace
+			.getLeavesOfType('markdown')
+			.find((l) => l.view instanceof MarkdownView && l.view.file?.path === path);
+		if (!leaf) {
+			const file = this.app.vault.getFileByPath(path);
+			if (!file) return;
+			leaf = this.app.workspace.getLeaf(false);
+			await leaf.openFile(file);
+		}
+		await this.app.workspace.revealLeaf(leaf);
+		this.app.workspace.setActiveLeaf(leaf, { focus: true });
+		const view = leaf.view;
+		if (!(view instanceof MarkdownView)) return;
+		const ed = view.editor;
+		const pos = ed.offsetToPos(Math.min(offset, ed.getValue().length));
+		ed.setCursor(pos);
+		ed.scrollIntoView({ from: pos, to: pos }, true);
 	}
 
 	render(): void {
 		const root = this.ensureLayout().body;
 		root.empty();
 		const s = this.session;
+		root.removeClass('is-empty');
+		this.contentEl.toggleClass('has-session', !!s && !this.busy);
 
 		if (this.busy) {
 			const box = root.createDiv('markup-reviewer-busy');
@@ -501,6 +613,8 @@ export class MarkupReviewView extends ItemView {
 		}
 
 		if (!s) {
+			// No review: the Review markup button sits at the bottom of the panel.
+			root.addClass('is-empty');
 			const empty = root.createDiv('markup-reviewer-empty');
 			empty.createEl('p', {
 				text: 'Open the note you printed, then pick the scan of your marked-up printout.',
