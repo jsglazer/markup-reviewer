@@ -34,7 +34,7 @@ Reviews are saved per note, so closing the panel or Obsidian doesn't lose your p
 Markup Reviewer can also track edits you make by hand, show them as you type, and push the finished note to GitHub. Pen-scan edits you implement from the panel show up in the same markup.
 
 1. Open the note and run **Markup Reviewer: Start tracking edits in this note** (or click the compare icon in the ribbon).
-2. The note's `git:` frontmatter field names its folder in the repository (for example `git: Classes/2026-B/RD - POGO 801/Assign/Final/`); the note's file name is added to it. If the field is blank you're asked for a folder, prefilled with the note's vault folder. A path with a `.` or `..` segment is refused with a notice, so a note's `git:` field can't point the request outside the repository.
+2. The note's `git:` frontmatter field names its folder in the repository (for example `git: Classes/2026-B/RD-POGO-801/Assign/Final/`); the note's file name is added to it. If the field is blank you're asked for a folder, prefilled with the note's vault folder. A path with a `.` or `..` segment is refused with a notice, so a note's `git:` field can't point the request outside the repository.
 3. The copy on GitHub is the **original**. If the note isn't on GitHub yet you're asked whether to push the current version as the original. The original is also kept next to the note as `Final.original.md` (the suffix is a setting), so it works offline and you can open or fix it by hand.
 4. Edit normally. Shortly after each change the note is compared with the original:
    - deletions: red text with a red strikethrough

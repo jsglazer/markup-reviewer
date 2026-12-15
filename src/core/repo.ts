@@ -15,7 +15,7 @@ export function isSafeRepoPath(path: string): boolean {
 
 /**
  * The repo path for a note: the frontmatter `git:` value is a folder (e.g.
- * `Classes/2026-B/RD - POGO 801/Assign/Final/`) that the note's file name is
+ * `Classes/2026-B/RD-POGO-801/Assign/Final/`) that the note's file name is
  * appended to, or a full path when it already ends in `.md`. Doubled slashes
  * are collapsed. Null when blank, or when a segment is `.` or `..` (see
  * {@link isSafeRepoPath}).
