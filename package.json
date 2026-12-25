@@ -1,6 +1,6 @@
 {
 	"name": "markup-reviewer",
-	"version": "1.0.24",
+	"version": "1.0.25",
 	"description": "Read handwritten pen markup from a scanned PDF with Claude and apply each edit to the source note from an Obsidian side panel",
 	"main": "main.js",
 	"scripts": {
@@ -39,7 +39,7 @@
 		"vitest": "~5.1.1"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "~1.23.0",
+		"@anthropic-ai/sdk": "~1.25.0",
 		"diff": "^9.0.0"
 	}
 }

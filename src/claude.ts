@@ -98,7 +98,8 @@ export async function readMarkup(opts: ReadOptions): Promise<ReadOutcome> {
 			.finalMessage();
 
 		if (message.stop_reason === 'refusal') {
-			const category = message.stop_details?.category ?? 'unspecified';
+			const details = message.stop_details;
+			const category = (details?.type === 'refusal' ? details.category : null) ?? 'unspecified';
 			throw new Error(`Claude declined this request (category: ${category}).`);
 		}
 		if (message.stop_reason === 'max_tokens') {
@@ -152,7 +153,8 @@ export async function draftCommitMessage(opts: CommitOptions): Promise<string> {
 			{ signal: opts.signal },
 		);
 		if (message.stop_reason === 'refusal') {
-			const category = message.stop_details?.category ?? 'unspecified';
+			const details = message.stop_details;
+			const category = (details?.type === 'refusal' ? details.category : null) ?? 'unspecified';
 			throw new Error(`Claude declined this request (category: ${category}).`);
 		}
 		const text = message.content
