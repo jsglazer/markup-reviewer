@@ -40,6 +40,6 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "~1.25.0",
-		"diff": "^9.0.0"
+		"diff": "^10.0.1"
 	}
 }
